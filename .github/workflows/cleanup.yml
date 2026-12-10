@@ -1,0 +1,36 @@
+name: Cleanup storage
+
+# Keeps the free 2 GB of Actions storage from filling up: deletes every artifact and every finished run
+# older than a few days. Releases (the APKs people download) are not touched.
+on:
+  schedule:
+    - cron: '17 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Delete artifacts older than 1 day
+        run: |
+          CUT=$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)
+          gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" \
+            --jq ".artifacts[] | select(.created_at < \"$CUT\") | .id" | while read -r id; do
+            echo "artifact $id"; gh api -X DELETE "repos/$REPO/actions/artifacts/$id" || true
+          done
+
+      - name: Delete finished runs older than 7 days (logs count too)
+        run: |
+          CUT=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          gh api --paginate "repos/$REPO/actions/runs?per_page=100" \
+            --jq ".workflow_runs[] | select(.status == \"completed\" and .created_at < \"$CUT\") | .id" | while read -r id; do
+            echo "run $id"; gh api -X DELETE "repos/$REPO/actions/runs/$id" || true
+          done
